@@ -326,10 +326,17 @@ class GithubController:
         self._issue: Issue = self._repo.get_issue(self._event.pull_request_info.pr_number)
         self._reviews: t.Iterable[PullRequestReview] = self._pull_request.get_reviews()
         # TODO: The python module says that user names can be None and this is not currently handled
+        # Note: reviews are returned by the GitHub API in chronological order (oldest first).
+        # Only APPROVED and CHANGES_REQUESTED affect approval status; COMMENTED, PENDING, and
+        # DISMISSED reviews do not change a reviewer's approval state.
+        _approval_deciding_states = {"approved", "changes_requested"}
+        latest_review_states: t.Dict[str, str] = {}
+        for review in self._reviews:
+            state = review.state.lower()
+            if state in _approval_deciding_states:
+                latest_review_states[review.user.login or "UNKNOWN"] = state
         self._approvers: t.Set[str] = {
-            review.user.login or "UNKNOWN"
-            for review in self._reviews
-            if review.state.lower() == "approved"
+            login for login, state in latest_review_states.items() if state == "approved"
         }
         logger.debug(f"Approvers: {', '.join(self._approvers)}")
         self._context: Context = context or Context(paths=self._paths, config=self.config)

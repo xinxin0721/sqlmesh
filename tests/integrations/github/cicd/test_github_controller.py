@@ -176,6 +176,182 @@ github_controller_approvers_params = [
         True,
         False,
     ),
+    (
+        "Required approver approved then changed to CHANGES_REQUESTED (latest wins)",
+        [
+            {
+                "username": "required_approver",
+                "state": "APPROVED",
+            },
+            {
+                "username": "required_approver",
+                "state": "CHANGES_REQUESTED",
+            },
+        ],
+        [
+            User(
+                username="test",
+                github_username="required_approver",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+        ],
+        False,
+        True,
+    ),
+    (
+        "Required approver changed request then approved (latest wins)",
+        [
+            {
+                "username": "required_approver",
+                "state": "CHANGES_REQUESTED",
+            },
+            {
+                "username": "required_approver",
+                "state": "APPROVED",
+            },
+        ],
+        [
+            User(
+                username="test",
+                github_username="required_approver",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+        ],
+        True,
+        True,
+    ),
+    (
+        "Required approver approved, then changes requested, then approved again",
+        [
+            {
+                "username": "required_approver",
+                "state": "APPROVED",
+            },
+            {
+                "username": "required_approver",
+                "state": "CHANGES_REQUESTED",
+            },
+            {
+                "username": "required_approver",
+                "state": "APPROVED",
+            },
+        ],
+        [
+            User(
+                username="test",
+                github_username="required_approver",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+        ],
+        True,
+        True,
+    ),
+    (
+        "2 required approvers: one withdrew approval, other still approved",
+        [
+            {
+                "username": "approver_a",
+                "state": "APPROVED",
+            },
+            {
+                "username": "approver_b",
+                "state": "APPROVED",
+            },
+            {
+                "username": "approver_a",
+                "state": "CHANGES_REQUESTED",
+            },
+        ],
+        [
+            User(
+                username="test_a",
+                github_username="approver_a",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+            User(
+                username="test_b",
+                github_username="approver_b",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+        ],
+        True,
+        True,
+    ),
+    (
+        "2 required approvers: both withdrew approval",
+        [
+            {
+                "username": "approver_a",
+                "state": "APPROVED",
+            },
+            {
+                "username": "approver_b",
+                "state": "APPROVED",
+            },
+            {
+                "username": "approver_a",
+                "state": "CHANGES_REQUESTED",
+            },
+            {
+                "username": "approver_b",
+                "state": "CHANGES_REQUESTED",
+            },
+        ],
+        [
+            User(
+                username="test_a",
+                github_username="approver_a",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+            User(
+                username="test_b",
+                github_username="approver_b",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+        ],
+        False,
+        True,
+    ),
+    (
+        "COMMENTED review after APPROVED does not revoke approval",
+        [
+            {
+                "username": "required_approver",
+                "state": "APPROVED",
+            },
+            {
+                "username": "required_approver",
+                "state": "COMMENTED",
+            },
+        ],
+        [
+            User(
+                username="test",
+                github_username="required_approver",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+        ],
+        True,
+        True,
+    ),
+    (
+        "DISMISSED review does not count as approval",
+        [
+            {
+                "username": "required_approver",
+                "state": "DISMISSED",
+            },
+        ],
+        [
+            User(
+                username="test",
+                github_username="required_approver",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+        ],
+        False,
+        True,
+    ),
 ]
 
 
