@@ -1180,13 +1180,31 @@ class GithubController:
 
     def _chunk_up_api_message(self, message: str) -> t.List[str]:
         """
-        Chunks up the message into `MAX_BYTE_LENGTH` byte chunks
+        Chunks up the message into `MAX_BYTE_LENGTH` byte chunks,
+        splitting on UTF-8 character boundaries so that multi-byte
+        characters (e.g. CJK) are never silently dropped.
         """
-        message_encoded = message.encode("utf-8")
-        return [
-            message_encoded[i : i + self.MAX_BYTE_LENGTH].decode("utf-8", "ignore")
-            for i in range(0, len(message_encoded), self.MAX_BYTE_LENGTH)
-        ]
+        message_bytes = message.encode("utf-8")
+        chunks: t.List[str] = []
+        i = 0
+        while i < len(message_bytes):
+            end = min(i + self.MAX_BYTE_LENGTH, len(message_bytes))
+            if end < len(message_bytes):
+                # Back up to the nearest UTF-8 character boundary.
+                # UTF-8 continuation bytes match 10xxxxxx, i.e. (byte & 0xC0) == 0x80.
+                while end > i and (message_bytes[end] & 0xC0) == 0x80:
+                    end -= 1
+            if end == i:
+                # A single character exceeds the byte limit; force progress
+                # by including the full character to avoid data loss.
+                # NOTE: the resulting chunk may exceed MAX_BYTE_LENGTH, but
+                # data preservation is prioritised over strict byte limits.
+                end = i + 1
+                while end < len(message_bytes) and (message_bytes[end] & 0xC0) == 0x80:
+                    end += 1
+            chunks.append(message_bytes[i:end].decode("utf-8"))
+            i = end
+        return chunks
 
     @property
     def running_in_github_actions(self) -> bool:

@@ -854,3 +854,120 @@ def test_forward_only_config_falls_back_to_plan_config(
 
     controller._context.config.plan.forward_only = False
     assert controller.forward_only_plan is False
+
+
+class TestChunkUpApiMessage:
+    """Tests for _chunk_up_api_message UTF-8 character boundary handling."""
+
+    def _make_controller(self, make_controller, github_client):
+        return make_controller(
+            "tests/fixtures/github/pull_request_synchronized.json", github_client
+        )
+
+    def test_ascii_only_single_chunk(self, make_controller, github_client):
+        controller = self._make_controller(make_controller, github_client)
+        controller.MAX_BYTE_LENGTH = 10
+        assert controller._chunk_up_api_message("abcdefghij") == ["abcdefghij"]
+
+    def test_ascii_only_multiple_chunks(self, make_controller, github_client):
+        controller = self._make_controller(make_controller, github_client)
+        controller.MAX_BYTE_LENGTH = 5
+        assert controller._chunk_up_api_message("abcdefghij") == ["abcde", "fghij"]
+
+    def test_chinese_chars_not_lost_at_boundary(self, make_controller, github_client):
+        """3-byte CJK char split at byte boundary must NOT be silently dropped."""
+        controller = self._make_controller(make_controller, github_client)
+        # "abc中文" = 61 62 63 E4 B8 AD E6 96 87 (9 bytes)
+        # With MAX=8 the naive byte slice [0:8] = "abc中" + partial E6 96 (2 of 3
+        # bytes of 文).  Old behaviour: decode("utf-8", "ignore") drops the
+        # partial bytes → "abc中" and 文 is silently lost.
+        # New behaviour: back up to the character boundary → "abc中" + "文".
+        controller.MAX_BYTE_LENGTH = 8
+        chunks = controller._chunk_up_api_message("abc中文")
+        # Every character must be preserved across chunks
+        assert "".join(chunks) == "abc中文"
+        # Each chunk must respect the byte limit
+        for chunk in chunks:
+            assert len(chunk.encode("utf-8")) <= 8
+
+    def test_three_byte_char_exactly_at_boundary(self, make_controller, github_client):
+        """Chunk ends exactly after a complete 3-byte char — no backup needed."""
+        controller = self._make_controller(make_controller, github_client)
+        # "ab中" = 61 62 E4 B8 AD (5 bytes), MAX=5 → fits exactly
+        controller.MAX_BYTE_LENGTH = 5
+        assert controller._chunk_up_api_message("ab中") == ["ab中"]
+
+    def test_three_byte_char_next_chunk_starts_clean(self, make_controller, github_client):
+        """Next char starts a new chunk cleanly when the boundary falls between chars."""
+        controller = self._make_controller(make_controller, github_client)
+        # "ab中文" = 61 62 E4 B8 AD E6 96 87 (8 bytes), MAX=5
+        # bytes[0:5] = "ab中" (complete), bytes[5:8] = "文"
+        controller.MAX_BYTE_LENGTH = 5
+        chunks = controller._chunk_up_api_message("ab中文")
+        assert chunks == ["ab中", "文"]
+        assert "".join(chunks) == "ab中文"
+
+    def test_four_byte_emoji_at_boundary(self, make_controller, github_client):
+        """4-byte UTF-8 characters (emoji) are preserved at chunk boundaries."""
+        controller = self._make_controller(make_controller, github_client)
+        # "ab😀cd" = 61 62 F0 9F 98 80 63 64 (8 bytes), MAX=4
+        # chunk1 should be "ab" (can't fit emoji in 4 bytes: 2 + 4 = 6 > 4)
+        # chunk2 should be "😀" (4 bytes)
+        # chunk3 should be "cd"
+        controller.MAX_BYTE_LENGTH = 4
+        chunks = controller._chunk_up_api_message("ab😀cd")
+        assert chunks == ["ab", "😀", "cd"]
+        assert "".join(chunks) == "ab😀cd"
+
+    def test_each_chunk_within_byte_limit(self, make_controller, github_client):
+        """Every chunk must encode to <= MAX_BYTE_LENGTH bytes (unless single char exceeds)."""
+        controller = self._make_controller(make_controller, github_client)
+        controller.MAX_BYTE_LENGTH = 10
+        message = "Hello 世界! " * 20  # Mix of ASCII and CJK
+        chunks = controller._chunk_up_api_message(message)
+        for chunk in chunks:
+            assert len(chunk.encode("utf-8")) <= 10
+        assert "".join(chunks) == message
+
+    def test_empty_string(self, make_controller, github_client):
+        controller = self._make_controller(make_controller, github_client)
+        assert controller._chunk_up_api_message("") == []
+
+    def test_single_char_exceeds_limit_forces_progress(self, make_controller, github_client):
+        """When a single character exceeds MAX_BYTE_LENGTH, include it anyway."""
+        controller = self._make_controller(make_controller, github_client)
+        # "中" = 3 bytes, MAX=2 → single char exceeds limit
+        controller.MAX_BYTE_LENGTH = 2
+        chunks = controller._chunk_up_api_message("中")
+        assert chunks == ["中"]
+        # Character is preserved, not dropped
+        assert "".join(chunks) == "中"
+
+    def test_mixed_multibyte_preserves_all_chars(self, make_controller, github_client):
+        """Stress test: mix of 1/2/3/4-byte chars, all must be preserved."""
+        controller = self._make_controller(make_controller, github_client)
+        controller.MAX_BYTE_LENGTH = 11
+        # "aé中😀" = a(1) + é(2) + 中(3) + 😀(4) = 10 bytes
+        message = "aé中😀"
+        chunks = controller._chunk_up_api_message(message)
+        assert "".join(chunks) == message
+        for chunk in chunks:
+            assert len(chunk.encode("utf-8")) <= 11
+
+    def test_consecutive_oversized_chars(self, make_controller, github_client):
+        """Multiple consecutive chars that each exceed MAX alone."""
+        controller = self._make_controller(make_controller, github_client)
+        # "😀😀" = F0 9F 98 80 F0 9F 98 80 (8 bytes), MAX=3
+        # Each emoji is 4 bytes > MAX=3, so each gets its own oversized chunk
+        controller.MAX_BYTE_LENGTH = 3
+        chunks = controller._chunk_up_api_message("😀😀")
+        assert chunks == ["😀", "😀"]
+        assert "".join(chunks) == "😀😀"
+
+    def test_message_exact_multiple_of_max(self, make_controller, github_client):
+        """Message byte length is exact multiple of MAX — no extra empty chunk."""
+        controller = self._make_controller(make_controller, github_client)
+        controller.MAX_BYTE_LENGTH = 5
+        chunks = controller._chunk_up_api_message("abcdefghij")  # 10 bytes = 2 × 5
+        assert chunks == ["abcde", "fghij"]
+        assert len(chunks) == 2
