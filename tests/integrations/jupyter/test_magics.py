@@ -15,6 +15,7 @@ from rich.console import Console as RichConsole
 
 from sqlmesh import Context, RuntimeEnv
 from sqlmesh.magics import register_magics
+from sqlmesh.utils.errors import SQLMeshError
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -789,11 +790,27 @@ def test_migrate(
     ]
 
 
-# TODO: Add test for rollback
-# def test_rollback(notebook, loaded_sushi_context):
-#     with capture_output() as output:
-#         notebook.run_line_magic(magic_name="rollback", line="")
-#
+# Rollback tests use mocks because rollback requires a prior migration backup to exist,
+# and the magic layer is a pure delegation with no observable output to assert on.
+def test_rollback(notebook, sushi_context, mocker):
+    mock_rollback = mocker.patch.object(sushi_context, "rollback")
+
+    with capture_output() as output:
+        notebook.run_line_magic(magic_name="rollback", line="")
+
+    mock_rollback.assert_called_once_with()
+    assert not output.stdout
+    assert not output.stderr
+    assert len(output.outputs) == 0
+
+
+def test_rollback_raises_on_error(notebook, sushi_context, mocker):
+    mocker.patch.object(
+        sushi_context, "rollback", side_effect=SQLMeshError("rollback failed")
+    )
+
+    with pytest.raises(SQLMeshError, match="rollback failed"):
+        notebook.run_line_magic(magic_name="rollback", line="")
 
 
 @pytest.mark.slow
