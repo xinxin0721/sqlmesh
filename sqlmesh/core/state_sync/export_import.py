@@ -20,7 +20,7 @@ from sqlmesh.core.console import NoopConsole
 import json_stream
 from json_stream import streamable_dict, to_standard_types, streamable_list
 from json_stream.writer import StreamableDict
-from json_stream.base import StreamingJSONObject
+from json_stream.base import StreamingJSONObject, StreamingJSONList, TransientAccessException
 from json_stream.dump import JSONStreamEncoder
 from sqlmesh.utils.errors import SQLMeshError
 from sqlglot import exp
@@ -209,6 +209,30 @@ def import_state(
         if not metadata.get("importable", False):
             # this can happen if the state file was created from local unversioned snapshots that were not sourced from the project state database
             raise SQLMeshError("State file is marked as not importable. Aborting")
+
+        try:
+            versions_section = stream["versions"]
+        except (KeyError, TransientAccessException):
+            raise SQLMeshError("Expecting a 'versions' key to be present")
+
+        if not isinstance(versions_section, StreamingJSONObject):
+            raise SQLMeshError("Expecting the 'versions' key to contain an object")
+
+        try:
+            snapshots_section = stream["snapshots"]
+        except (KeyError, TransientAccessException):
+            raise SQLMeshError("Expecting a 'snapshots' key to be present")
+
+        if not isinstance(snapshots_section, StreamingJSONList):
+            raise SQLMeshError("Expecting the 'snapshots' key to contain an array")
+
+        try:
+            environments_section = stream["environments"]
+        except (KeyError, TransientAccessException):
+            raise SQLMeshError("Expecting an 'environments' key to be present")
+
+        if not isinstance(environments_section, StreamingJSONObject):
+            raise SQLMeshError("Expecting the 'environments' key to contain an object")
 
     handles: t.List[t.TextIO] = []
 

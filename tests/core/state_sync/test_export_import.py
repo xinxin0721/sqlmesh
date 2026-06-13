@@ -324,6 +324,73 @@ def test_import_invalid_file(tmp_path: Path, state_sync: StateSync) -> None:
     with pytest.raises(SQLMeshError, match=r"not importable"):
         import_state(state_sync, state_file)
 
+    # Truncated file with only metadata and versions (missing snapshots)
+    state_file.write_text(
+        json.dumps(
+            {
+                "metadata": {"timestamp": "2024-01-01", "file_version": 1, "importable": True},
+                "versions": {"schema_version": 1, "sqlglot_version": "1.0", "sqlmesh_version": "1.0"},
+            }
+        )
+    )
+    with pytest.raises(SQLMeshError, match=r"'snapshots'"):
+        import_state(state_sync, state_file)
+
+    # Missing environments
+    state_file.write_text(
+        json.dumps(
+            {
+                "metadata": {"timestamp": "2024-01-01", "file_version": 1, "importable": True},
+                "versions": {"schema_version": 1, "sqlglot_version": "1.0", "sqlmesh_version": "1.0"},
+                "snapshots": [],
+            }
+        )
+    )
+    with pytest.raises(SQLMeshError, match=r"'environments'"):
+        import_state(state_sync, state_file)
+
+    # snapshots is an object instead of an array
+    state_file.write_text(
+        json.dumps(
+            {
+                "metadata": {"timestamp": "2024-01-01", "file_version": 1, "importable": True},
+                "versions": {"schema_version": 1, "sqlglot_version": "1.0", "sqlmesh_version": "1.0"},
+                "snapshots": {},
+                "environments": {},
+            }
+        )
+    )
+    with pytest.raises(SQLMeshError, match=r"'snapshots'.*array"):
+        import_state(state_sync, state_file)
+
+    # environments is an array instead of an object
+    state_file.write_text(
+        json.dumps(
+            {
+                "metadata": {"timestamp": "2024-01-01", "file_version": 1, "importable": True},
+                "versions": {"schema_version": 1, "sqlglot_version": "1.0", "sqlmesh_version": "1.0"},
+                "snapshots": [],
+                "environments": [],
+            }
+        )
+    )
+    with pytest.raises(SQLMeshError, match=r"'environments'.*object"):
+        import_state(state_sync, state_file)
+
+    # snapshots is null
+    state_file.write_text(
+        json.dumps(
+            {
+                "metadata": {"timestamp": "2024-01-01", "file_version": 1, "importable": True},
+                "versions": {"schema_version": 1, "sqlglot_version": "1.0", "sqlmesh_version": "1.0"},
+                "snapshots": None,
+                "environments": {},
+            }
+        )
+    )
+    with pytest.raises(SQLMeshError, match=r"'snapshots'.*array"):
+        import_state(state_sync, state_file)
+
 
 def test_import_from_older_version_export_fails(tmp_path: Path, state_sync: StateSync) -> None:
     state_sync.migrate()
@@ -345,6 +412,8 @@ def test_import_from_older_version_export_fails(tmp_path: Path, state_sync: Stat
                     "importable": True,
                 },
                 "versions": state_versions,
+                "snapshots": [],
+                "environments": {},
             }
         )
     )
@@ -367,12 +436,14 @@ def test_import_from_newer_version_export_fails(tmp_path: Path, state_sync: Stat
     state_file.write_text(
         json.dumps(
             {
-                "versions": state_versions,
                 "metadata": {
                     "timestamp": "2024-01-01 00:00:00",
                     "file_version": 1,
                     "importable": True,
                 },
+                "versions": state_versions,
+                "snapshots": [],
+                "environments": {},
             }
         )
     )
