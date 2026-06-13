@@ -176,6 +176,138 @@ github_controller_approvers_params = [
         True,
         False,
     ),
+    (
+        "Required approver approved then requested changes - only latest counts",
+        [
+            {
+                "username": "required_approver",
+                "state": "APPROVED",
+            },
+            {
+                "username": "required_approver",
+                "state": "CHANGES_REQUESTED",
+            },
+        ],
+        [
+            User(
+                username="test",
+                github_username="required_approver",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+        ],
+        False,
+        True,
+    ),
+    (
+        "Required approver requested changes then approved - only latest counts",
+        [
+            {
+                "username": "required_approver",
+                "state": "CHANGES_REQUESTED",
+            },
+            {
+                "username": "required_approver",
+                "state": "APPROVED",
+            },
+        ],
+        [
+            User(
+                username="test",
+                github_username="required_approver",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+        ],
+        True,
+        True,
+    ),
+    (
+        "2 required approvers, one approved latest and one requested changes latest",
+        [
+            {
+                "username": "required_approver_1",
+                "state": "APPROVED",
+            },
+            {
+                "username": "required_approver_2",
+                "state": "APPROVED",
+            },
+            {
+                "username": "required_approver_2",
+                "state": "CHANGES_REQUESTED",
+            },
+        ],
+        [
+            User(
+                username="test1",
+                github_username="required_approver_1",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+            User(
+                username="test2",
+                github_username="required_approver_2",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+        ],
+        True,
+        True,
+    ),
+    (
+        "Required approver approved then commented - approval should stand",
+        [
+            {
+                "username": "required_approver",
+                "state": "APPROVED",
+            },
+            {
+                "username": "required_approver",
+                "state": "COMMENTED",
+            },
+        ],
+        [
+            User(
+                username="test",
+                github_username="required_approver",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+        ],
+        True,
+        True,
+    ),
+    (
+        "2 required approvers, both requested changes after approving",
+        [
+            {
+                "username": "required_approver_1",
+                "state": "APPROVED",
+            },
+            {
+                "username": "required_approver_2",
+                "state": "APPROVED",
+            },
+            {
+                "username": "required_approver_1",
+                "state": "CHANGES_REQUESTED",
+            },
+            {
+                "username": "required_approver_2",
+                "state": "CHANGES_REQUESTED",
+            },
+        ],
+        [
+            User(
+                username="test1",
+                github_username="required_approver_1",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+            User(
+                username="test2",
+                github_username="required_approver_2",
+                roles=[UserRole.REQUIRED_APPROVER],
+            ),
+        ],
+        False,
+        True,
+    ),
 ]
 
 
