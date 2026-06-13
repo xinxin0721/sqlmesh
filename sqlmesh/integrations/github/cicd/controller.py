@@ -1180,13 +1180,29 @@ class GithubController:
 
     def _chunk_up_api_message(self, message: str) -> t.List[str]:
         """
-        Chunks up the message into `MAX_BYTE_LENGTH` byte chunks
+        Chunks up the message into `MAX_BYTE_LENGTH` byte chunks, splitting on
+        UTF-8 character boundaries so that multi-byte characters are never truncated.
         """
         message_encoded = message.encode("utf-8")
-        return [
-            message_encoded[i : i + self.MAX_BYTE_LENGTH].decode("utf-8", "ignore")
-            for i in range(0, len(message_encoded), self.MAX_BYTE_LENGTH)
-        ]
+        chunks = []
+        start = 0
+        while start < len(message_encoded):
+            end = min(start + self.MAX_BYTE_LENGTH, len(message_encoded))
+            if end < len(message_encoded):
+                # Back up past any UTF-8 continuation bytes (10xxxxxx) so the
+                # split lands on a character boundary.
+                while end > start and (message_encoded[end] & 0xC0) == 0x80:
+                    end -= 1
+            if end == start:
+                # MAX_BYTE_LENGTH is too small for this character.
+                # Skip forward to the next character boundary so that every
+                # iteration makes progress and the loop always terminates.
+                end = start + 1
+                while end < len(message_encoded) and (message_encoded[end] & 0xC0) == 0x80:
+                    end += 1
+            chunks.append(message_encoded[start:end].decode("utf-8"))
+            start = end
+        return chunks
 
     @property
     def running_in_github_actions(self) -> bool:

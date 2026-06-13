@@ -854,3 +854,86 @@ def test_forward_only_config_falls_back_to_plan_config(
 
     controller._context.config.plan.forward_only = False
     assert controller.forward_only_plan is False
+
+
+class TestChunkUpApiMessage:
+    """Tests for _chunk_up_api_message UTF-8 character boundary handling."""
+
+    @staticmethod
+    def _chunk(message: str, max_byte_length: int) -> t.List[str]:
+        """Helper to call _chunk_up_api_message with a custom MAX_BYTE_LENGTH."""
+        import types
+
+        mock_self = types.SimpleNamespace(MAX_BYTE_LENGTH=max_byte_length)
+        return GithubController._chunk_up_api_message(mock_self, message)
+
+    def test_chinese_chars_not_lost_at_boundary(self):
+        """Chinese characters (3 bytes each) must not be dropped when the byte
+        boundary falls in the middle of a character."""
+        # "你好世" = 9 bytes (3+3+3). With limit=5, a naive slice at byte 5
+        # splits "好" (bytes 3-5) across chunks, and decode(ignore) drops it.
+        result = self._chunk("你好世", max_byte_length=5)
+        assert "".join(result) == "你好世"
+        assert all(len(c.encode("utf-8")) <= 5 for c in result)
+
+    def test_four_chinese_chars_boundary_at_7(self):
+        """With limit=7 and 4 Chinese chars (12 bytes), the 1st byte of the 3rd
+        character lands right at the chunk boundary."""
+        result = self._chunk("你好世界", max_byte_length=7)
+        assert "".join(result) == "你好世界"
+        assert all(len(c.encode("utf-8")) <= 7 for c in result)
+
+    def test_mixed_ascii_and_multibyte(self):
+        """Mixed ASCII (1 byte) and Chinese (3 bytes) must preserve all chars."""
+        msg = "hi你好"  # 2 + 3 + 3 = 8 bytes
+        result = self._chunk(msg, max_byte_length=5)
+        assert "".join(result) == msg
+        assert all(len(c.encode("utf-8")) <= 5 for c in result)
+
+    def test_ascii_only_no_regression(self):
+        """Pure ASCII content should split correctly as before."""
+        msg = "abcdefgh"  # 8 bytes
+        result = self._chunk(msg, max_byte_length=5)
+        assert "".join(result) == msg
+        assert result == ["abcde", "fgh"]
+
+    def test_fits_in_single_chunk(self):
+        """A message shorter than the limit should produce a single chunk."""
+        result = self._chunk("你好", max_byte_length=100)
+        assert result == ["你好"]
+
+    def test_emoji_four_byte_char(self):
+        """4-byte emoji characters must not be split."""
+        # Each emoji is 4 bytes in UTF-8
+        msg = "\U0001f600\U0001f601\U0001f602"  # 12 bytes
+        result = self._chunk(msg, max_byte_length=5)
+        assert "".join(result) == msg
+        assert all(len(c.encode("utf-8")) <= 5 for c in result)
+
+    def test_two_byte_cyrillic_boundary(self):
+        """2-byte Cyrillic characters (б = \\u0431, 2 bytes each) must not be
+        split when the byte boundary falls in the middle of a character."""
+        # "ббб" = 6 bytes (2+2+2). With limit=3, a naive slice at byte 3
+        # splits the 2nd character across chunks.
+        msg = "\u0431\u0431\u0431"
+        result = self._chunk(msg, max_byte_length=3)
+        assert "".join(result) == msg
+        assert all(len(c.encode("utf-8")) <= 3 for c in result)
+
+    def test_max_byte_length_equals_message_length(self):
+        """When MAX_BYTE_LENGTH exactly equals the message byte length, the
+        result should be a single chunk containing the entire message."""
+        msg = "你好世"  # 9 bytes
+        result = self._chunk(msg, max_byte_length=9)
+        assert result == [msg]
+
+    def test_max_byte_length_smaller_than_single_char(self):
+        """When MAX_BYTE_LENGTH is smaller than the byte width of every
+        character, the method must still terminate (no infinite loop) and
+        preserve all characters by emitting one character per chunk."""
+        # 4-byte emoji with limit=2: each character exceeds the limit
+        msg = "\U0001f600\U0001f601"  # 8 bytes, 4 bytes per char
+        result = self._chunk(msg, max_byte_length=2)
+        assert "".join(result) == msg
+        # Each chunk should contain exactly one character
+        assert len(result) == 2
