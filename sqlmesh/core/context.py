@@ -828,9 +828,9 @@ class GenericContext(BaseContext, t.Generic[C]):
                 "See https://sqlmesh.readthedocs.io/en/stable/reference/configuration/#run to adjust the timeout settings."
             )
 
-        success = False
         interrupted = False
         done = False
+        completion_status = CompletionStatus.FAILURE
         while not done:
             plan_id_at_start = _block_until_finalized()
 
@@ -859,7 +859,7 @@ class GenericContext(BaseContext, t.Generic[C]):
                 self.console.log_warning(
                     f"Environment '{environment}' modified while running. Restarting the run..."
                 )
-                if exit_on_env_update:
+                if exit_on_env_update is not None:
                     interrupted = True
                     done = True
             except Exception as e:
@@ -872,7 +872,13 @@ class GenericContext(BaseContext, t.Generic[C]):
                 )
                 raise e
 
-        if completion_status.is_success or interrupted:
+        if interrupted:
+            analytics.collector.on_run_end(
+                run_id=analytics_run_id, succeeded=False, interrupted=True
+            )
+            sys.exit(exit_on_env_update)
+
+        if completion_status.is_success:
             self.notification_target_manager.notify(
                 NotificationEvent.RUN_END, environment=environment
             )
@@ -883,11 +889,10 @@ class GenericContext(BaseContext, t.Generic[C]):
             )
 
         analytics.collector.on_run_end(
-            run_id=analytics_run_id, succeeded=success, interrupted=interrupted
+            run_id=analytics_run_id,
+            succeeded=not completion_status.is_failure,
+            interrupted=False,
         )
-
-        if interrupted and exit_on_env_update is not None:
-            sys.exit(exit_on_env_update)
 
         return completion_status
 

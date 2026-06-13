@@ -54,7 +54,9 @@ from sqlmesh.utils.date import (
     to_timestamp,
     yesterday_ds,
 )
+from sqlmesh.utils import CompletionStatus
 from sqlmesh.utils.errors import (
+    CircuitBreakerError,
     ConfigError,
     SQLMeshError,
     LinterError,
@@ -3484,3 +3486,53 @@ def test_grants_through_plan_apply(sushi_context, mocker):
     # plan for prod
     sushi_context.plan(no_prompts=True, auto_apply=True)
     assert sync_grants_mock.call_count == 2
+
+
+@pytest.mark.slow
+def test_run_analytics_reports_success(sushi_context: Context, mocker: MockerFixture):
+    mock_collector = mocker.patch("sqlmesh.core.analytics.collector")
+    mock_collector.on_run_start.return_value = "test-run-id"
+    mocker.patch.object(sushi_context, "_run", return_value=CompletionStatus.SUCCESS)
+
+    result = sushi_context.run("prod", skip_janitor=True)
+
+    assert result == CompletionStatus.SUCCESS
+    mock_collector.on_run_end.assert_called_once_with(
+        run_id="test-run-id",
+        succeeded=True,
+        interrupted=False,
+    )
+
+
+@pytest.mark.slow
+def test_run_circuit_breaker_with_exit_on_env_update(sushi_context: Context, mocker: MockerFixture):
+    mock_collector = mocker.patch("sqlmesh.core.analytics.collector")
+    mock_collector.on_run_start.return_value = "test-run-id"
+    mocker.patch.object(sushi_context, "_run", side_effect=CircuitBreakerError())
+
+    with pytest.raises(SystemExit) as exc_info:
+        sushi_context.run("prod", skip_janitor=True, exit_on_env_update=42)
+
+    assert exc_info.value.code == 42
+    mock_collector.on_run_end.assert_called_once_with(
+        run_id="test-run-id",
+        succeeded=False,
+        interrupted=True,
+    )
+
+
+@pytest.mark.slow
+def test_run_circuit_breaker_with_exit_on_env_update_zero(sushi_context: Context, mocker: MockerFixture):
+    mock_collector = mocker.patch("sqlmesh.core.analytics.collector")
+    mock_collector.on_run_start.return_value = "test-run-id"
+    mocker.patch.object(sushi_context, "_run", side_effect=CircuitBreakerError())
+
+    with pytest.raises(SystemExit) as exc_info:
+        sushi_context.run("prod", skip_janitor=True, exit_on_env_update=0)
+
+    assert exc_info.value.code == 0
+    mock_collector.on_run_end.assert_called_once_with(
+        run_id="test-run-id",
+        succeeded=False,
+        interrupted=True,
+    )
