@@ -1,5 +1,6 @@
 import logging
 import pathlib
+import sys
 import typing as t
 import re
 from datetime import date, timedelta, datetime
@@ -18,6 +19,7 @@ import sqlmesh.core.constants
 from sqlmesh.cli.project_init import init_example_project
 from sqlmesh.core.console import TerminalConsole
 from sqlmesh.core import dialect as d, constants as c
+from sqlmesh.core import analytics
 from sqlmesh.core.config import (
     load_configs,
     AutoCategorizationMode,
@@ -46,6 +48,7 @@ from sqlmesh.core.model.kind import ModelKindName
 from sqlmesh.core.state_sync.cache import CachingStateSync
 from sqlmesh.core.state_sync.db import EngineAdapterStateSync
 from sqlmesh.utils.connection_pool import SingletonConnectionPool, ThreadLocalSharedConnectionPool
+from sqlmesh.utils import CompletionStatus
 from sqlmesh.utils.date import (
     make_inclusive_end,
     now,
@@ -55,6 +58,7 @@ from sqlmesh.utils.date import (
     yesterday_ds,
 )
 from sqlmesh.utils.errors import (
+    CircuitBreakerError,
     ConfigError,
     SQLMeshError,
     LinterError,
@@ -3484,3 +3488,65 @@ def test_grants_through_plan_apply(sushi_context, mocker):
     # plan for prod
     sushi_context.plan(no_prompts=True, auto_apply=True)
     assert sync_grants_mock.call_count == 2
+
+
+def test_run_analytics_successful_run(
+    sushi_context: Context, mocker: MockerFixture
+) -> None:
+    """Successful run should report succeeded=True to analytics."""
+    mock_collector = mocker.patch.object(analytics, "collector")
+    mock_collector.on_run_start.return_value = "test-run-id"
+
+    mocker.patch.object(sushi_context, "_run", return_value=CompletionStatus.SUCCESS)
+    mocker.patch.object(sushi_context, "_run_janitor")
+    mocker.patch.object(sushi_context, "_load_materializations")
+    mocker.patch.object(sushi_context.notification_target_manager, "notify")
+
+    result = sushi_context.run("prod")
+
+    assert result == CompletionStatus.SUCCESS
+    mock_collector.on_run_end.assert_called_once_with(
+        run_id="test-run-id", succeeded=True, interrupted=False
+    )
+
+
+def test_run_analytics_circuit_breaker_with_exit(
+    sushi_context: Context, mocker: MockerFixture
+) -> None:
+    """Circuit breaker with exit_on_env_update should report interrupted=True and exit."""
+    mock_collector = mocker.patch.object(analytics, "collector")
+    mock_collector.on_run_start.return_value = "test-run-id"
+
+    mocker.patch.object(sushi_context, "_run", side_effect=CircuitBreakerError())
+    mocker.patch.object(sushi_context, "_run_janitor")
+    mocker.patch.object(sushi_context, "_load_materializations")
+    mocker.patch.object(sushi_context.notification_target_manager, "notify")
+
+    with pytest.raises(SystemExit) as exc_info:
+        sushi_context.run("prod", exit_on_env_update=42)
+
+    assert exc_info.value.code == 42
+    mock_collector.on_run_end.assert_called_once_with(
+        run_id="test-run-id", succeeded=False, interrupted=True
+    )
+
+
+def test_run_analytics_failure(
+    sushi_context: Context, mocker: MockerFixture
+) -> None:
+    """Failed run should report succeeded=False with error type."""
+    mock_collector = mocker.patch.object(analytics, "collector")
+    mock_collector.on_run_start.return_value = "test-run-id"
+
+    error = SQLMeshError("test failure")
+    mocker.patch.object(sushi_context, "_run", side_effect=error)
+    mocker.patch.object(sushi_context, "_run_janitor")
+    mocker.patch.object(sushi_context, "_load_materializations")
+    mocker.patch.object(sushi_context.notification_target_manager, "notify")
+
+    with pytest.raises(SQLMeshError, match="test failure"):
+        sushi_context.run("prod")
+
+    mock_collector.on_run_end.assert_called_once_with(
+        run_id="test-run-id", succeeded=False, interrupted=False, error=error
+    )

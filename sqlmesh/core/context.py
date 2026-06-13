@@ -828,8 +828,8 @@ class GenericContext(BaseContext, t.Generic[C]):
                 "See https://sqlmesh.readthedocs.io/en/stable/reference/configuration/#run to adjust the timeout settings."
             )
 
-        success = False
         interrupted = False
+        completion_status = CompletionStatus.FAILURE
         done = False
         while not done:
             plan_id_at_start = _block_until_finalized()
@@ -872,22 +872,32 @@ class GenericContext(BaseContext, t.Generic[C]):
                 )
                 raise e
 
-        if completion_status.is_success or interrupted:
+        if interrupted:
             self.notification_target_manager.notify(
                 NotificationEvent.RUN_END, environment=environment
             )
-            self.console.log_success(f"Run finished for environment '{environment}'")
-        elif completion_status.is_failure:
-            self.notification_target_manager.notify(
-                NotificationEvent.RUN_FAILURE, "See console logs for details."
+            self.console.log_success(f"Run interrupted for environment '{environment}'")
+            analytics.collector.on_run_end(
+                run_id=analytics_run_id, succeeded=False, interrupted=True
             )
+            if exit_on_env_update is not None:
+                sys.exit(exit_on_env_update)
+        else:
+            if completion_status.is_success:
+                self.notification_target_manager.notify(
+                    NotificationEvent.RUN_END, environment=environment
+                )
+                self.console.log_success(f"Run finished for environment '{environment}'")
+            elif completion_status.is_failure:
+                self.notification_target_manager.notify(
+                    NotificationEvent.RUN_FAILURE, "See console logs for details."
+                )
 
-        analytics.collector.on_run_end(
-            run_id=analytics_run_id, succeeded=success, interrupted=interrupted
-        )
-
-        if interrupted and exit_on_env_update is not None:
-            sys.exit(exit_on_env_update)
+            analytics.collector.on_run_end(
+                run_id=analytics_run_id,
+                succeeded=completion_status.is_success,
+                interrupted=False,
+            )
 
         return completion_status
 
