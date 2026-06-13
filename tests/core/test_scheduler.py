@@ -1213,3 +1213,88 @@ def test_dag_upstream_dependency_caching_with_complex_diamond(mocker: MockerFixt
         expected_g_node: {expected_a_node},
         expected_h_node: {expected_a_node},
     }
+
+
+def test_failure_path_after_all_and_recycle_called(mocker: MockerFixture, make_snapshot):
+    """When an EvaluateNode raises an error during evaluation:
+    - after_all environment statements are still called exactly once
+    - state_sync.recycle() is called
+    - console.log_failed_models is called with the errors
+    - console.stop_evaluation_progress is called with success=False
+    """
+    model = SqlModel(
+        name="test.failing_model",
+        query=parse_one("SELECT id, ds FROM raw.items"),
+        kind=IncrementalByTimeRangeKind(time_column=TimeColumn(column="ds")),
+    )
+    snapshot = make_snapshot(model)
+
+    mock_state_sync = mocker.MagicMock()
+    mock_state_sync.get_environment_statements.return_value = [
+        ("CREATE TABLE IF NOT EXISTS test_table (id INT)", RuntimeStage.BEFORE_ALL)
+    ]
+
+    mock_snapshot_evaluator = mocker.MagicMock()
+    # Make evaluate raise an error to simulate a failure during node evaluation
+    mock_snapshot_evaluator.evaluate.side_effect = RuntimeError("Evaluation failed!")
+    mock_snapshot_evaluator.get_snapshots_to_create.return_value = []
+
+    mock_console = mocker.MagicMock()
+
+    mock_execute_env_statements = mocker.patch(
+        "sqlmesh.core.scheduler.execute_environment_statements"
+    )
+
+    scheduler = Scheduler(
+        snapshots=[snapshot],
+        snapshot_evaluator=mock_snapshot_evaluator,
+        state_sync=mock_state_sync,
+        default_catalog=None,
+        max_workers=1,
+        console=mock_console,
+    )
+
+    merged_intervals = {
+        snapshot: [(to_timestamp("2023-01-01"), to_timestamp("2023-01-02"))],
+    }
+
+    deployability_index = DeployabilityIndex.create([snapshot])
+    environment_naming_info = EnvironmentNamingInfo(name="test_env")
+
+    errors, skipped = scheduler.run_merged_intervals(
+        merged_intervals=merged_intervals,
+        deployability_index=deployability_index,
+        environment_naming_info=environment_naming_info,
+        run_environment_statements=True,
+    )
+
+    # Verify that errors were returned containing the failed node
+    assert len(errors) == 1
+    assert isinstance(errors[0].__cause__, RuntimeError)
+    assert "Evaluation failed!" in str(errors[0].__cause__)
+
+    # Verify no models were skipped in this single-model scenario
+    assert skipped == []
+
+    # Verify execute_environment_statements was called twice: before_all and after_all
+    assert mock_execute_env_statements.call_count == 2
+    before_all_call = mock_execute_env_statements.call_args_list[0]
+    assert before_all_call.kwargs["runtime_stage"] == RuntimeStage.BEFORE_ALL
+    after_all_call = mock_execute_env_statements.call_args_list[1]
+    assert after_all_call.kwargs["runtime_stage"] == RuntimeStage.AFTER_ALL
+
+    # Verify state_sync.recycle() is called even on failure
+    mock_state_sync.recycle.assert_called_once()
+
+    # Verify console progress lifecycle
+    mock_console.start_evaluation_progress.assert_called_once()
+    mock_console.stop_evaluation_progress.assert_called_once_with(success=False)
+
+    # Verify console.log_skipped_models was called with empty set (single-model, no downstream)
+    mock_console.log_skipped_models.assert_called_once_with(set())
+
+    # Verify console.log_failed_models was called with the errors
+    mock_console.log_failed_models.assert_called_once()
+    logged_errors = mock_console.log_failed_models.call_args[0][0]
+    assert len(logged_errors) == 1
+    assert isinstance(logged_errors[0].__cause__, RuntimeError)
