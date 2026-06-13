@@ -533,6 +533,7 @@ class SQLMeshMagics(Magics):
             execution_time=args.execution_time,
             create_from=args.create_from,
             skip_tests=args.skip_tests,
+            skip_linter=args.skip_linter,
             restate_models=args.restate_model,
             backfill_models=args.backfill_model,
             no_gaps=args.no_gaps,
@@ -547,7 +548,7 @@ class SQLMeshMagics(Magics):
             select_models=args.select_model,
             no_diff=args.no_diff,
             run=args.run,
-            ignore_cron=args.run,
+            ignore_cron=args.ignore_cron,
             enable_preview=args.enable_preview,
             diff_rendered=args.diff_rendered,
         )

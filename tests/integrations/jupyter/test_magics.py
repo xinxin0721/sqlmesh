@@ -880,6 +880,101 @@ def test_lint(notebook, sushi_context):
     assert "Linter warnings for" in output.outputs[0].data["text/plain"]
 
 
+def test_plan_run_does_not_set_ignore_cron(notebook, sushi_context, mocker: MockerFixture):
+    """Test that %plan --run only sets run=True, not ignore_cron=True.
+
+    This is a regression test: previously ignore_cron was incorrectly wired to
+    args.run instead of args.ignore_cron, so passing --run would also force
+    ignore_cron=True.
+    """
+    mock_plan = mocker.patch.object(sushi_context, "plan")
+
+    with capture_output():
+        notebook.run_line_magic(
+            magic_name="plan", line="--run --no-prompts --auto-apply"
+        )
+
+    mock_plan.assert_called_once()
+    _, kwargs = mock_plan.call_args
+    assert kwargs["run"] is True
+    assert kwargs["ignore_cron"] is None, (
+        "--run should not implicitly set ignore_cron=True"
+    )
+
+
+def test_plan_run_with_ignore_cron(notebook, sushi_context, mocker: MockerFixture):
+    """Test that %plan --run --ignore-cron correctly sets both flags."""
+    mock_plan = mocker.patch.object(sushi_context, "plan")
+
+    with capture_output():
+        notebook.run_line_magic(
+            magic_name="plan", line="--run --ignore-cron --no-prompts --auto-apply"
+        )
+
+    mock_plan.assert_called_once()
+    _, kwargs = mock_plan.call_args
+    assert kwargs["run"] is True
+    assert kwargs["ignore_cron"] is True
+
+
+def test_plan_without_run_does_not_set_ignore_cron(notebook, sushi_context, mocker: MockerFixture):
+    """Test that %plan without --run does not set ignore_cron."""
+    mock_plan = mocker.patch.object(sushi_context, "plan")
+
+    with capture_output():
+        notebook.run_line_magic(
+            magic_name="plan", line="--no-prompts --auto-apply"
+        )
+
+    mock_plan.assert_called_once()
+    _, kwargs = mock_plan.call_args
+    assert kwargs.get("run") is not True
+    assert kwargs["ignore_cron"] is None
+
+
+def test_plan_ignore_cron_without_run(notebook, sushi_context, mocker: MockerFixture):
+    """Test that %plan --ignore-cron without --run correctly passes ignore_cron=True."""
+    mock_plan = mocker.patch.object(sushi_context, "plan")
+
+    with capture_output():
+        notebook.run_line_magic(
+            magic_name="plan", line="--ignore-cron --no-prompts --auto-apply"
+        )
+
+    mock_plan.assert_called_once()
+    _, kwargs = mock_plan.call_args
+    assert kwargs.get("run") is not True
+    assert kwargs["ignore_cron"] is True
+
+
+def test_plan_skip_linter(notebook, sushi_context, mocker: MockerFixture):
+    """Test that %plan --skip-linter correctly passes skip_linter to context.plan()."""
+    mock_plan = mocker.patch.object(sushi_context, "plan")
+
+    with capture_output():
+        notebook.run_line_magic(
+            magic_name="plan", line="--skip-linter --no-prompts --auto-apply"
+        )
+
+    mock_plan.assert_called_once()
+    _, kwargs = mock_plan.call_args
+    assert kwargs["skip_linter"] is True
+
+
+def test_plan_without_skip_linter(notebook, sushi_context, mocker: MockerFixture):
+    """Test that %plan without --skip-linter passes skip_linter=False."""
+    mock_plan = mocker.patch.object(sushi_context, "plan")
+
+    with capture_output():
+        notebook.run_line_magic(
+            magic_name="plan", line="--no-prompts --auto-apply"
+        )
+
+    mock_plan.assert_called_once()
+    _, kwargs = mock_plan.call_args
+    assert kwargs["skip_linter"] is False
+
+
 @pytest.mark.slow
 def test_destroy(
     notebook,
