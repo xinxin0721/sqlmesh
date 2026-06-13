@@ -1,3 +1,5 @@
+import typing as t
+
 import pytest
 from pathlib import Path
 from sqlmesh.core.state_sync import StateSync, EngineAdapterStateSync, CachingStateSync
@@ -10,6 +12,18 @@ from sqlmesh.core.environment import Environment
 from sqlmesh.core.config import Config, GatewayConfig, DuckDBConnectionConfig, ModelDefaultsConfig
 
 import json
+
+_VALID_METADATA: t.Dict[str, t.Any] = {
+    "timestamp": "2024-01-01 00:00:00",
+    "file_version": 1,
+    "importable": True,
+}
+
+_VALID_VERSIONS: t.Dict[str, t.Any] = {
+    "schema_version": 1,
+    "sqlglot_version": "0.0.0",
+    "sqlmesh_version": "0.0.0",
+}
 
 
 @pytest.fixture
@@ -325,6 +339,112 @@ def test_import_invalid_file(tmp_path: Path, state_sync: StateSync) -> None:
         import_state(state_sync, state_file)
 
 
+def test_import_missing_required_sections(tmp_path: Path, state_sync: StateSync) -> None:
+    """When a backup file has been manually trimmed to only contain metadata and versions,
+    import_state should raise a clear SQLMeshError naming the missing section rather than
+    a raw KeyError from the streaming JSON layer."""
+    state_file = tmp_path / "state.json"
+
+    # Missing 'snapshots' section
+    state_file.write_text(
+        json.dumps(
+            {
+                "metadata": _VALID_METADATA,
+                "versions": _VALID_VERSIONS,
+                "environments": {},
+            }
+        )
+    )
+    with pytest.raises(SQLMeshError, match=r"'snapshots'"):
+        import_state(state_sync, state_file)
+
+    # Missing 'environments' section
+    state_file.write_text(
+        json.dumps(
+            {
+                "metadata": _VALID_METADATA,
+                "versions": _VALID_VERSIONS,
+                "snapshots": [],
+            }
+        )
+    )
+    with pytest.raises(SQLMeshError, match=r"'environments'"):
+        import_state(state_sync, state_file)
+
+    # Missing 'versions' section
+    state_file.write_text(
+        json.dumps(
+            {
+                "metadata": _VALID_METADATA,
+                "snapshots": [],
+                "environments": {},
+            }
+        )
+    )
+    with pytest.raises(SQLMeshError, match=r"'versions'"):
+        import_state(state_sync, state_file)
+
+    # Missing both 'snapshots' and 'environments' - should report ALL missing sections
+    state_file.write_text(
+        json.dumps(
+            {
+                "metadata": _VALID_METADATA,
+                "versions": _VALID_VERSIONS,
+            }
+        )
+    )
+    with pytest.raises(SQLMeshError, match=r"'snapshots'.*'environments'"):
+        import_state(state_sync, state_file)
+
+
+def test_import_wrong_section_types(tmp_path: Path, state_sync: StateSync) -> None:
+    """When required sections exist but have the wrong JSON type, import_state should
+    raise a clear SQLMeshError describing the type mismatch."""
+    state_file = tmp_path / "state.json"
+
+    # 'snapshots' should be a list, not an object
+    state_file.write_text(
+        json.dumps(
+            {
+                "metadata": _VALID_METADATA,
+                "versions": _VALID_VERSIONS,
+                "snapshots": {},
+                "environments": {},
+            }
+        )
+    )
+    with pytest.raises(SQLMeshError, match=r"'snapshots'.*list"):
+        import_state(state_sync, state_file)
+
+    # 'environments' should be an object, not a list
+    state_file.write_text(
+        json.dumps(
+            {
+                "metadata": _VALID_METADATA,
+                "versions": _VALID_VERSIONS,
+                "snapshots": [],
+                "environments": [],
+            }
+        )
+    )
+    with pytest.raises(SQLMeshError, match=r"'environments'.*object"):
+        import_state(state_sync, state_file)
+
+    # 'versions' should be an object, not a list
+    state_file.write_text(
+        json.dumps(
+            {
+                "metadata": _VALID_METADATA,
+                "versions": [],
+                "snapshots": [],
+                "environments": {},
+            }
+        )
+    )
+    with pytest.raises(SQLMeshError, match=r"'versions'.*object"):
+        import_state(state_sync, state_file)
+
+
 def test_import_from_older_version_export_fails(tmp_path: Path, state_sync: StateSync) -> None:
     state_sync.migrate()
     current_version = state_sync.get_versions()
@@ -339,12 +459,10 @@ def test_import_from_older_version_export_fails(tmp_path: Path, state_sync: Stat
     state_file.write_text(
         json.dumps(
             {
-                "metadata": {
-                    "timestamp": "2024-01-01 00:00:00",
-                    "file_version": 1,
-                    "importable": True,
-                },
+                "metadata": _VALID_METADATA,
                 "versions": state_versions,
+                "snapshots": [],
+                "environments": {},
             }
         )
     )
@@ -367,12 +485,10 @@ def test_import_from_newer_version_export_fails(tmp_path: Path, state_sync: Stat
     state_file.write_text(
         json.dumps(
             {
+                "metadata": _VALID_METADATA,
                 "versions": state_versions,
-                "metadata": {
-                    "timestamp": "2024-01-01 00:00:00",
-                    "file_version": 1,
-                    "importable": True,
-                },
+                "snapshots": [],
+                "environments": {},
             }
         )
     )

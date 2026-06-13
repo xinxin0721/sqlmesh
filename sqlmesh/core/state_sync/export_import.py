@@ -20,11 +20,17 @@ from sqlmesh.core.console import NoopConsole
 import json_stream
 from json_stream import streamable_dict, to_standard_types, streamable_list
 from json_stream.writer import StreamableDict
-from json_stream.base import StreamingJSONObject
+from json_stream.base import StreamingJSONList, StreamingJSONObject
 from json_stream.dump import JSONStreamEncoder
 from sqlmesh.utils.errors import SQLMeshError
 from sqlglot import exp
 from sqlmesh.utils.pydantic import DEFAULT_ARGS as PYDANTIC_DEFAULT_ARGS, PydanticModel
+
+_REQUIRED_SECTIONS: t.Dict[str, t.Tuple[type, str]] = {
+    "snapshots": (StreamingJSONList, "list"),
+    "environments": (StreamingJSONObject, "object"),
+    "versions": (StreamingJSONObject, "object"),
+}
 
 
 class SQLMeshJSONStreamEncoder(JSONStreamEncoder):
@@ -183,32 +189,61 @@ def import_state(
 ) -> None:
     console = console or NoopConsole()
 
-    # we need to peek into the file to figure out what state version we are dealing with
+    # Validate metadata and required sections in a single pass over the file
     with input_file.open("r", encoding="utf8") as fh:
         stream = json_stream.load(fh)
         if not isinstance(stream, StreamingJSONObject):
             raise SQLMeshError(f"Expected JSON object, got: {type(stream)}")
 
-        try:
-            metadata = stream["metadata"].persistent()
-        except KeyError:
+        metadata_found = False
+        found_sections: t.Dict[str, type] = {}
+
+        for key, value in stream.items():
+            if key == "metadata":
+                metadata_found = True
+
+                if not isinstance(value, StreamingJSONObject):
+                    raise SQLMeshError("Expecting the 'metadata' key to contain an object")
+
+                metadata = value.persistent()
+
+                file_version = metadata.get("file_version")
+                if file_version is None:
+                    raise SQLMeshError(
+                        "Unable to determine state file format version from the input file"
+                    )
+
+                try:
+                    int(file_version)
+                except ValueError as e:
+                    raise SQLMeshError(
+                        f"Unable to parse state file format version: {file_version}"
+                    ) from e
+
+                if not metadata.get("importable", False):
+                    raise SQLMeshError("State file is marked as not importable. Aborting")
+            elif key in _REQUIRED_SECTIONS:
+                found_sections[key] = type(value)
+
+        if not metadata_found:
             raise SQLMeshError("Expecting a 'metadata' key to be present")
 
-        if not isinstance(metadata, StreamingJSONObject):
-            raise SQLMeshError("Expecting the 'metadata' key to contain an object")
+        errors: t.List[str] = []
 
-        file_version = metadata.get("file_version")
-        if file_version is None:
-            raise SQLMeshError("Unable to determine state file format version from the input file")
+        missing = [s for s in _REQUIRED_SECTIONS if s not in found_sections]
+        if missing:
+            quoted = ", ".join(f"'{s}'" for s in missing)
+            errors.append(f"Missing required sections in state file: {quoted}")
 
-        try:
-            int(file_version)
-        except ValueError:
-            raise SQLMeshError(f"Unable to parse state file format version: {file_version}")
+        for section, (expected_type, type_label) in _REQUIRED_SECTIONS.items():
+            if section in found_sections and not issubclass(found_sections[section], expected_type):
+                errors.append(
+                    f"Section '{section}' has invalid type: expected {type_label}, "
+                    f"got {found_sections[section].__name__}"
+                )
 
-        if not metadata.get("importable", False):
-            # this can happen if the state file was created from local unversioned snapshots that were not sourced from the project state database
-            raise SQLMeshError("State file is marked as not importable. Aborting")
+        if errors:
+            raise SQLMeshError(". ".join(errors))
 
     handles: t.List[t.TextIO] = []
 
