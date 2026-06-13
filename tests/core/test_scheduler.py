@@ -35,6 +35,7 @@ from sqlmesh.core.snapshot import (
     snapshots_to_dag,
 )
 from sqlmesh.utils.date import to_datetime, to_timestamp, DatetimeRanges, TimeLike
+from sqlmesh.utils.concurrency import NodeExecutionFailedError
 from sqlmesh.utils.errors import CircuitBreakerError, NodeAuditsErrors
 
 
@@ -1020,6 +1021,100 @@ def test_before_all_environment_statements_called_first(mocker: MockerFixture, m
     execute_env_idx = call_order.index("execute_environment_statements")
     snapshots_to_create_idx = call_order.index("get_snapshots_to_create")
     assert env_statements_idx < execute_env_idx < snapshots_to_create_idx
+
+    # recycle() always runs in the finally block
+    mock_state_sync.recycle.assert_called_once()
+
+
+def test_after_all_called_on_evaluate_node_failure(mocker: MockerFixture, make_snapshot):
+    """When an EvaluateNode raises, after_all still runs once, recycle() is called,
+    and failed models are logged via the console."""
+    model = SqlModel(
+        name="test.model_items",
+        query=parse_one("SELECT id, ds FROM raw.items"),
+        kind=IncrementalByTimeRangeKind(time_column=TimeColumn(column="ds")),
+    )
+    snapshot = make_snapshot(model)
+
+    call_order: list[str] = []
+
+    mock_state_sync = mocker.MagicMock()
+    mock_state_sync.get_environment_statements.return_value = [
+        ("CREATE TABLE IF NOT EXISTS test_table (id INT)", RuntimeStage.BEFORE_ALL)
+    ]
+
+    def record_get_env_statements(*args, **kwargs):
+        call_order.append("get_environment_statements")
+        return mock_state_sync.get_environment_statements.return_value
+
+    mock_state_sync.get_environment_statements.side_effect = record_get_env_statements
+
+    mock_snapshot_evaluator = mocker.MagicMock()
+    mock_snapshot_evaluator.adapter = mocker.MagicMock()
+    mock_snapshot_evaluator.get_snapshots_to_create.side_effect = lambda *a, **kw: (
+        call_order.append("get_snapshots_to_create") or []
+    )
+
+    # evaluate() raises — this simulates a real evaluation failure
+    mock_snapshot_evaluator.evaluate.side_effect = RuntimeError("evaluation exploded")
+
+    mock_execute_env_statements = mocker.patch(
+        "sqlmesh.core.scheduler.execute_environment_statements"
+    )
+    mock_execute_env_statements.side_effect = lambda *a, **kw: call_order.append(
+        "execute_environment_statements"
+    )
+
+    mock_console = mocker.MagicMock()
+
+    scheduler = Scheduler(
+        snapshots=[snapshot],
+        snapshot_evaluator=mock_snapshot_evaluator,
+        state_sync=mock_state_sync,
+        default_catalog=None,
+        console=mock_console,
+    )
+
+    merged_intervals = {
+        snapshot: [(to_timestamp("2023-01-01"), to_timestamp("2023-01-02"))],
+    }
+    deployability_index = DeployabilityIndex.create([snapshot])
+    environment_naming_info = EnvironmentNamingInfo(name="test_env")
+
+    errors, skipped = scheduler.run_merged_intervals(
+        merged_intervals=merged_intervals,
+        deployability_index=deployability_index,
+        environment_naming_info=environment_naming_info,
+        run_environment_statements=True,
+    )
+
+    # --- failure propagated ---
+    assert len(errors) == 1
+    assert isinstance(errors[0], NodeExecutionFailedError)
+    assert isinstance(errors[0].__cause__, RuntimeError)
+    assert str(errors[0].__cause__) == "evaluation exploded"
+
+    # --- after_all still called exactly once ---
+    assert mock_execute_env_statements.call_count == 2
+    first_call = mock_execute_env_statements.call_args_list[0]
+    assert first_call.kwargs["runtime_stage"] == RuntimeStage.BEFORE_ALL
+    second_call = mock_execute_env_statements.call_args_list[1]
+    assert second_call.kwargs["runtime_stage"] == RuntimeStage.AFTER_ALL
+
+    # --- state_sync.recycle() called in the finally block ---
+    mock_state_sync.recycle.assert_called_once()
+
+    # --- console recorded the failure ---
+    mock_console.log_failed_models.assert_called_once()
+    logged_errors = mock_console.log_failed_models.call_args[0][0]
+    assert len(logged_errors) == 1
+    assert isinstance(logged_errors[0].__cause__, RuntimeError)
+
+    # --- ordering: before_all executed before get_snapshots_to_create ---
+    # index() returns the first occurrence, which is the before_all execution
+    assert call_order.index("execute_environment_statements") < call_order.index(
+        "get_snapshots_to_create"
+    )
 
 
 def test_dag_transitive_deps(mocker: MockerFixture, make_snapshot):
