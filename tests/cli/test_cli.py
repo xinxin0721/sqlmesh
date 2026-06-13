@@ -1679,6 +1679,80 @@ def test_state_import_local(runner: CliRunner, tmp_path: Path) -> None:
     assert "Aborting" in result.output
 
 
+def test_state_import_local_does_not_corrupt_prod(runner: CliRunner, tmp_path: Path) -> None:
+    create_example_project(tmp_path)
+
+    state_export_file = tmp_path / "state_export.json"
+
+    # create prod state
+    init_prod_and_backfill(runner, tmp_path)
+
+    # confirm prod has no changes
+    result = runner.invoke(
+        cli,
+        ["--paths", str(tmp_path), "plan", "--no-prompts"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert "No changes to plan" in result.output
+
+    # generate local export
+    result = runner.invoke(
+        cli,
+        [
+            "--paths",
+            str(tmp_path),
+            "state",
+            "export",
+            "--local",
+            "-o",
+            str(state_export_file),
+            "--no-confirm",
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert "the resulting file cannot be imported" in result.output
+
+    # regular import should fail
+    result = runner.invoke(
+        cli,
+        ["--paths", str(tmp_path), "state", "import", "-i", str(state_export_file), "--no-confirm"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 1
+    assert "State file is marked as not importable" in result.output
+    assert "Aborting" in result.output
+
+    # import --replace should also fail
+    result = runner.invoke(
+        cli,
+        [
+            "--paths",
+            str(tmp_path),
+            "state",
+            "import",
+            "-i",
+            str(state_export_file),
+            "--replace",
+            "--no-confirm",
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 1
+    assert "State file is marked as not importable" in result.output
+    assert "Aborting" in result.output
+
+    # prod state should be unchanged after both failed imports
+    result = runner.invoke(
+        cli,
+        ["--paths", str(tmp_path), "plan", "--no-prompts"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert "No changes to plan" in result.output
+
+
 def test_ignore_warnings(runner: CliRunner, tmp_path: Path) -> None:
     create_example_project(tmp_path)
 
