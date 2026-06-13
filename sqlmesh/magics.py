@@ -547,7 +547,7 @@ class SQLMeshMagics(Magics):
             select_models=args.select_model,
             no_diff=args.no_diff,
             run=args.run,
-            ignore_cron=args.run,
+            ignore_cron=args.ignore_cron or False,
             enable_preview=args.enable_preview,
             diff_rendered=args.diff_rendered,
         )

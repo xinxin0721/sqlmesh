@@ -911,3 +911,35 @@ def test_destroy(
     ]
     for message in expected_messages:
         assert any(message in line for line in text_output)
+
+
+@pytest.mark.parametrize(
+    "line, expected_run, expected_ignore_cron",
+    [
+        ("--no-prompts --auto-apply", False, False),
+        ("--run --no-prompts --auto-apply", True, False),
+        ("--run --ignore-cron --no-prompts --auto-apply", True, True),
+        ("--ignore-cron --no-prompts --auto-apply", False, True),
+    ],
+)
+def test_plan_run_and_ignore_cron_flags(
+    notebook,
+    mocker: MockerFixture,
+    line: str,
+    expected_run: bool,
+    expected_ignore_cron: bool,
+):
+    """Verify that --run only controls `run` and --ignore-cron only controls `ignore_cron`."""
+    from sqlmesh.magics import SQLMeshMagics
+
+    mock_context = MagicMock(spec=Context)
+    mock_context.console = MagicMock()
+    notebook.user_ns["context"] = mock_context
+
+    with capture_output():
+        notebook.run_line_magic(magic_name="plan", line=line)
+
+    mock_context.plan.assert_called_once()
+    call_kwargs = mock_context.plan.call_args.kwargs
+    assert call_kwargs["run"] == expected_run
+    assert call_kwargs["ignore_cron"] == expected_ignore_cron
