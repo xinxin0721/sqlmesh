@@ -1679,6 +1679,95 @@ def test_state_import_local(runner: CliRunner, tmp_path: Path) -> None:
     assert "Aborting" in result.output
 
 
+def test_state_import_local_does_not_corrupt_prod(runner: CliRunner, tmp_path: Path) -> None:
+    create_example_project(tmp_path)
+
+    state_export_file = tmp_path / "state_export.json"
+
+    # create prod state
+    result = runner.invoke(
+        cli,
+        [
+            "--paths",
+            str(tmp_path),
+            "plan",
+            "--no-prompts",
+            "--auto-apply",
+        ],
+    )
+    assert result.exit_code == 0
+
+    # confirm second plan has no changes
+    result = runner.invoke(
+        cli,
+        [
+            "--paths",
+            str(tmp_path),
+            "plan",
+        ],
+    )
+    assert result.exit_code == 0
+    assert "No changes to plan" in result.output
+
+    # generate a local export
+    result = runner.invoke(
+        cli,
+        [
+            "--paths",
+            str(tmp_path),
+            "state",
+            "export",
+            "--local",
+            "-o",
+            str(state_export_file),
+            "--no-confirm",
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+
+    # try regular import - should fail with "not importable"
+    result = runner.invoke(
+        cli,
+        ["--paths", str(tmp_path), "state", "import", "-i", str(state_export_file), "--no-confirm"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 1
+    assert "State file is marked as not importable" in result.output
+    assert "Aborting" in result.output
+
+    # try import with --replace - should also fail with "not importable"
+    result = runner.invoke(
+        cli,
+        [
+            "--paths",
+            str(tmp_path),
+            "state",
+            "import",
+            "-i",
+            str(state_export_file),
+            "--replace",
+            "--no-confirm",
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 1
+    assert "State file is marked as not importable" in result.output
+    assert "Aborting" in result.output
+
+    # confirm prod plan still has no changes (state wasn't corrupted)
+    result = runner.invoke(
+        cli,
+        [
+            "--paths",
+            str(tmp_path),
+            "plan",
+        ],
+    )
+    assert result.exit_code == 0
+    assert "No changes to plan" in result.output
+
+
 def test_ignore_warnings(runner: CliRunner, tmp_path: Path) -> None:
     create_example_project(tmp_path)
 
