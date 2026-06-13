@@ -789,11 +789,33 @@ def test_migrate(
     ]
 
 
-# TODO: Add test for rollback
-# def test_rollback(notebook, loaded_sushi_context):
-#     with capture_output() as output:
-#         notebook.run_line_magic(magic_name="rollback", line="")
-#
+@pytest.mark.slow
+def test_rollback(notebook, loaded_sushi_context):
+    context = notebook.user_ns["context"]
+    rollback_mock = MagicMock()
+    context.rollback = rollback_mock
+
+    with capture_output() as output:
+        notebook.run_line_magic(magic_name="rollback", line="")
+
+    assert not output.stdout
+    assert not output.stderr
+    assert len(output.outputs) == 0
+    rollback_mock.assert_called_once()
+
+
+@pytest.mark.slow
+def test_rollback_error(notebook, loaded_sushi_context):
+    from sqlmesh.utils.errors import SQLMeshError
+
+    context = notebook.user_ns["context"]
+    context.rollback = MagicMock(
+        side_effect=SQLMeshError("There are no prior migrations to roll back to.")
+    )
+
+    with pytest.raises(SQLMeshError, match="There are no prior migrations to roll back to."):
+        with capture_output():
+            notebook.run_line_magic(magic_name="rollback", line="")
 
 
 @pytest.mark.slow
